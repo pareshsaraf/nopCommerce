@@ -210,10 +210,16 @@ var Billing = {
   },
 
   editAddress: function() {
-    Billing.resetBillingForm();
-
     var prefix = 'BillingNewAddress_';
     var selectedItem = $('#billing-address-select').children("option:selected").val();
+
+    // "0" is truthy, so a new-address option must use an empty value.
+    // Resetting here would wipe the values just redisplayed after a validation error.
+    if (!selectedItem) {
+      selectedItem = 0;
+    } else {
+      Billing.resetBillingForm();
+    }
 
     $.ajax({
       cache: false,
