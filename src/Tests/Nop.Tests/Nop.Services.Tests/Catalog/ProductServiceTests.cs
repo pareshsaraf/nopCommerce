@@ -1,6 +1,12 @@
-﻿using AwesomeAssertions;
+﻿using System.Reflection;
+using AwesomeAssertions;
+using Nop.Core;
+using Nop.Core.Domain.ArtificialIntelligence;
 using Nop.Core.Domain.Catalog;
+using Nop.Core.Infrastructure;
 using Nop.Services.Catalog;
+using Nop.Services.Configuration;
+using Nop.Services.Plugins;
 using NUnit.Framework;
 
 namespace Nop.Tests.Nop.Services.Tests.Catalog;
@@ -363,6 +369,59 @@ public class ProductServiceTests : ServiceTest
         _productService.GetRentalPeriods(product, new DateTime(2014, 3, 5), new DateTime(2015, 3, 7)).Should().Be(1);
         //more than two year
         _productService.GetRentalPeriods(product, new DateTime(2014, 3, 5), new DateTime(2016, 3, 7)).Should().Be(2);
+    }
+
+    [Test]
+    public async Task AiSearchWithoutStandardFallbackReturnsNoProducts()
+    {
+        var product = await _productService.GetProductByIdAsync(1);
+        //settings are scoped and already captured by the product service; edit that instance
+        var settings = (ArtificialIntelligenceSettings)typeof(ProductService)
+            .GetField("_artificialIntelligenceSettings", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(_productService);
+        var settingService = GetService<ISettingService>();
+        var pluginsInfo = Singleton<IPluginsInfo>.Instance;
+        var descriptor = new PluginDescriptor
+        {
+            PluginType = typeof(EmptyAiRecommendationPlugin),
+            SystemName = EmptyAiRecommendationPlugin.SystemName,
+            FriendlyName = "Empty AI recommendation",
+            Installed = true,
+            ReferencedAssembly = typeof(EmptyAiRecommendationPlugin).Assembly
+        };
+        var pluginEntry = (pluginDescriptor: descriptor, needToDeploy: true);
+        pluginsInfo.PluginDescriptors.Add(pluginEntry);
+
+        var originalProvider = settings.ActiveAIRecommendationProviderSystemName;
+        var originalFallback = settings.UseStandardSearchWhenNoResults;
+
+        try
+        {
+            settings.ActiveAIRecommendationProviderSystemName = EmptyAiRecommendationPlugin.SystemName;
+            settings.UseStandardSearchWhenNoResults = false;
+            await settingService.SaveSettingAsync(settings);
+
+            EmptyAiRecommendationPlugin.CallCount = 0;
+            var products = await _productService.SearchProductsAsync(keywords: product.Name);
+
+            EmptyAiRecommendationPlugin.CallCount.Should().BeGreaterThan(0);
+            settings.UseStandardSearchWhenNoResults.Should().BeFalse();
+            products.TotalCount.Should().Be(0);
+
+            settings.UseStandardSearchWhenNoResults = true;
+            await settingService.SaveSettingAsync(settings);
+
+            products = await _productService.SearchProductsAsync(keywords: product.Name);
+
+            products.Select(p => p.Id).Should().Contain(product.Id);
+        }
+        finally
+        {
+            settings.ActiveAIRecommendationProviderSystemName = originalProvider;
+            settings.UseStandardSearchWhenNoResults = originalFallback;
+            await settingService.SaveSettingAsync(settings);
+            pluginsInfo.PluginDescriptors.Remove(pluginEntry);
+        }
     }
 
     #endregion
