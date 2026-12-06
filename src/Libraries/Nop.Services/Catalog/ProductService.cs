@@ -915,12 +915,10 @@ public partial class ProductService : IProductService
                 }
                 catch
                 {
+                    // Keyword filters are applied below. Returning productsQuery here would
+                    // ignore the search and list the whole catalog (and skip category filters).
                     if (!_artificialIntelligenceSettings.UseStandardSearchWhenNoResults)
-                    {
-                        return await productsQuery
-                            .OrderBy(orderBy, _localizedPropertyRepository, languageId > 0 ? languageId : (await _workContext.GetWorkingLanguageAsync()).Id)
-                            .ToPagedListAsync(pageIndex, pageSize);
-                    }
+                        return new PagedList<Product>(new List<Product>(), pageIndex, pageSize);
                 }
             }
 
