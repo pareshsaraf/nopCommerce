@@ -3185,6 +3185,20 @@ public partial class ProductController : BaseAdminController
 
     #endregion
 
+    /// <summary>
+    /// Vendors may only bundle a product they own into an attribute value
+    /// </summary>
+    /// <returns>True when the posted associated product belongs to another vendor</returns>
+    protected virtual async Task<bool> VendorCannotUseAssociatedProductAsync(Vendor currentVendor, ProductAttributeValueModel model)
+    {
+        if (currentVendor == null || model.AttributeValueTypeId != (int)AttributeValueType.AssociatedToProduct || model.AssociatedProductId <= 0)
+            return false;
+
+        var associatedProduct = await _productService.GetProductByIdAsync(model.AssociatedProductId);
+
+        return associatedProduct != null && associatedProduct.VendorId != currentVendor.Id;
+    }
+
     #region Product attributes
 
     [HttpPost]
@@ -3362,6 +3376,8 @@ public partial class ProductController : BaseAdminController
 
         //fill entity from model
         productAttributeMapping = model.ToEntity(productAttributeMapping);
+        //posted ProductId is not authoritative; a vendor can otherwise move this mapping onto another product
+        productAttributeMapping.ProductId = product.Id;
         await _productAttributeService.UpdateProductAttributeMappingAsync(productAttributeMapping);
 
         await UpdateLocalesAsync(productAttributeMapping, model);
@@ -3512,6 +3528,9 @@ public partial class ProductController : BaseAdminController
         if (currentVendor != null && product.VendorId != currentVendor.Id)
             return RedirectToAction("List", "Product");
 
+        if (await VendorCannotUseAssociatedProductAsync(currentVendor, model))
+            return RedirectToAction("List", "Product");
+
         if (productAttributeMapping.AttributeControlType == AttributeControlType.ColorSquares)
         {
             //ensure valid color is chosen/entered
@@ -3606,6 +3625,9 @@ public partial class ProductController : BaseAdminController
         if (currentVendor != null && product.VendorId != currentVendor.Id)
             return RedirectToAction("List", "Product");
 
+        if (await VendorCannotUseAssociatedProductAsync(currentVendor, model))
+            return RedirectToAction("List", "Product");
+
         if (productAttributeMapping.AttributeControlType == AttributeControlType.ColorSquares)
         {
             //ensure valid color is chosen/entered
@@ -3630,6 +3652,8 @@ public partial class ProductController : BaseAdminController
         {
             //fill entity from model
             productAttributeValue = model.ToEntity(productAttributeValue);
+            //posted mapping id is not authoritative; a vendor can otherwise move this value onto another product
+            productAttributeValue.ProductAttributeMappingId = productAttributeMapping.Id;
             productAttributeValue.Quantity = model.CustomerEntersQty ? 1 : model.Quantity;
             await _productAttributeService.UpdateProductAttributeValueAsync(productAttributeValue);
 
@@ -3859,6 +3883,8 @@ public partial class ProductController : BaseAdminController
         {
             //save combination
             var combination = model.ToEntity<ProductAttributeCombination>();
+            //posted ProductId is not authoritative; keep the combination on the product already authorized above
+            combination.ProductId = product.Id;
 
             //fill attributes
             combination.AttributesXml = attributesXml;
@@ -4027,6 +4053,8 @@ public partial class ProductController : BaseAdminController
             //save combination
             //fill entity from model
             combination = model.ToEntity(combination);
+            //posted ProductId is not authoritative; a vendor can otherwise move this combination onto another product
+            combination.ProductId = product.Id;
             combination.AttributesXml = attributesXml;
 
             await _productAttributeService.UpdateProductAttributeCombinationAsync(combination);
