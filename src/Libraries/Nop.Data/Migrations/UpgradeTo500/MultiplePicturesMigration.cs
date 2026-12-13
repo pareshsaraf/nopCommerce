@@ -38,7 +38,8 @@ public class MultiplePicturesMigration : ForwardOnlyMigration
 
             while (true)
             {
-                var combinations = combinationQuery.Skip(pageIndex * pageSize).Take(pageSize).ToList();
+                // Page by primary key. Skip/Take without ORDER BY can skip or repeat rows, and PictureId is dropped after this copy.
+                var combinations = combinationQuery.OrderBy(combination => combination.Id).Skip(pageIndex * pageSize).Take(pageSize).ToList();
 
                 if (!combinations.Any())
                     break;
@@ -72,7 +73,8 @@ public class MultiplePicturesMigration : ForwardOnlyMigration
 
             while (true)
             {
-                var values = valueQuery.Skip(pageIndex * pageSize).Take(pageSize).ToList();
+                // Page by primary key. Skip/Take without ORDER BY can skip or repeat rows, and PictureId is dropped after this copy.
+                var values = valueQuery.OrderBy(value => value.Id).Skip(pageIndex * pageSize).Take(pageSize).ToList();
 
                 if (!values.Any())
                     break;
