@@ -68,6 +68,21 @@ public partial class DiscountController : BaseAdminController
 
     #endregion
 
+    #region Utilities
+
+    /// <summary>
+    /// Vendors may only change discounts they own. Store discounts have no vendor, so a posted id is not enough.
+    /// </summary>
+    /// <returns>True when the current vendor must not read or change this discount</returns>
+    protected virtual async Task<bool> VendorCannotManageDiscountAsync(Discount discount)
+    {
+        var currentVendor = await _workContext.GetCurrentVendorAsync();
+
+        return currentVendor != null && discount?.VendorId != currentVendor.Id;
+    }
+
+    #endregion
+
     #region Methods
 
     #region Discounts
@@ -117,7 +132,11 @@ public partial class DiscountController : BaseAdminController
         {
             var currentVendor = await _workContext.GetCurrentVendorAsync();
             if (currentVendor != null)
+            {
                 model.VendorId = currentVendor.Id;
+                //posted type is not authoritative; an order or shipping discount would apply to every checkout
+                model.DiscountTypeId = (int)DiscountType.AssignedToSkus;
+            }
 
             var discount = model.ToEntity<Discount>();
             await _discountService.InsertDiscountAsync(discount);
@@ -178,6 +197,13 @@ public partial class DiscountController : BaseAdminController
         {
             var prevDiscountType = discount.DiscountType;
             discount = model.ToEntity(discount);
+            if (currentVendor != null)
+            {
+                discount.VendorId = currentVendor.Id;
+                //posted type is not authoritative; an order or shipping discount would apply to every checkout
+                discount.DiscountType = DiscountType.AssignedToSkus;
+            }
+
             await _discountService.UpdateDiscountAsync(discount);
 
             //clean up old references (if changed) 
@@ -261,6 +287,9 @@ public partial class DiscountController : BaseAdminController
         var discount = await _discountService.GetDiscountByIdAsync(discountId)
             ?? throw new ArgumentException("Discount could not be loaded");
 
+        if (await VendorCannotManageDiscountAsync(discount))
+            return Json(new { url = string.Empty });
+
         var url = discountRequirementRule.GetConfigurationUrl(discount.Id, discountRequirementId);
 
         return Json(new { url });
@@ -273,11 +302,12 @@ public partial class DiscountController : BaseAdminController
         var requirements = new List<DiscountRequirementRuleModel>();
 
         var discount = await _discountService.GetDiscountByIdAsync(discountId);
-        if (discount == null)
+        if (discount == null || await VendorCannotManageDiscountAsync(discount))
             return Json(requirements);
 
         var discountRequirement = await _discountService.GetDiscountRequirementByIdAsync(discountRequirementId);
-        if (discountRequirement != null)
+        //a requirement id from another discount must not be deleted or re-parented through this discount
+        if (discountRequirement != null && discountRequirement.DiscountId == discount.Id)
         {
             //delete
             if (deleteRequirement)
@@ -316,7 +346,11 @@ public partial class DiscountController : BaseAdminController
 
                 //set parent identifier if specified
                 if (parentId.HasValue)
-                    discountRequirement.ParentId = parentId.Value;
+                {
+                    var parentRequirement = await _discountService.GetDiscountRequirementByIdAsync(parentId.Value);
+                    if (parentRequirement != null && parentRequirement.DiscountId == discount.Id)
+                        discountRequirement.ParentId = parentId.Value;
+                }
                 else
                 {
                     //or default group identifier
@@ -357,6 +391,9 @@ public partial class DiscountController : BaseAdminController
     public virtual async Task<IActionResult> AddNewGroup(int discountId, string name)
     {
         var discount = await _discountService.GetDiscountByIdAsync(discountId) ?? throw new ArgumentException("Discount could not be loaded");
+
+        if (await VendorCannotManageDiscountAsync(discount))
+            return Json(new { Result = false });
 
         var defaultGroup = (await _discountService.GetAllDiscountRequirementsAsync(discount.Id, true)).FirstOrDefault(requirement => requirement.IsGroup);
         if (defaultGroup == null)
@@ -436,9 +473,16 @@ public partial class DiscountController : BaseAdminController
         var discount = await _discountService.GetDiscountByIdAsync(discountId)
             ?? throw new ArgumentException("No discount found with the specified id", nameof(discountId));
 
+        if (await VendorCannotManageDiscountAsync(discount))
+            return new NullJsonResult();
+
         //try to get a product with the specified id
         var product = await _productService.GetProductByIdAsync(productId)
             ?? throw new ArgumentException("No product found with the specified id", nameof(productId));
+
+        var currentVendor = await _workContext.GetCurrentVendorAsync();
+        if (currentVendor != null && product.VendorId != currentVendor.Id)
+            return new NullJsonResult();
 
         //remove discount
         if (await _productService.GetDiscountAppliedToProductAsync(product.Id, discount.Id) is DiscountProductMapping discountProductMapping)
@@ -477,11 +521,18 @@ public partial class DiscountController : BaseAdminController
         var discount = await _discountService.GetDiscountByIdAsync(model.DiscountId)
             ?? throw new ArgumentException("No discount found with the specified id");
 
+        if (await VendorCannotManageDiscountAsync(discount))
+            return AccessDeniedView();
+
+        var currentVendor = await _workContext.GetCurrentVendorAsync();
         var selectedProducts = await _productService.GetProductsByIdsAsync(model.SelectedProductIds.ToArray());
         if (selectedProducts.Any())
         {
             foreach (var product in selectedProducts)
             {
+                if (currentVendor != null && product.VendorId != currentVendor.Id)
+                    continue;
+
                 if (await _productService.GetDiscountAppliedToProductAsync(product.Id, discount.Id) is null)
                     await _productService.InsertDiscountProductMappingAsync(new DiscountProductMapping { EntityId = product.Id, DiscountId = discount.Id });
 
@@ -518,6 +569,10 @@ public partial class DiscountController : BaseAdminController
         //try to get a discount with the specified id
         var discount = await _discountService.GetDiscountByIdAsync(discountId)
             ?? throw new ArgumentException("No discount found with the specified id", nameof(discountId));
+
+        //category discounts apply to every product in the category, including other vendors' products
+        if (await _workContext.GetCurrentVendorAsync() != null)
+            return new NullJsonResult();
 
         //try to get a category with the specified id
         var category = await _categoryService.GetCategoryByIdAsync(categoryId)
@@ -559,6 +614,10 @@ public partial class DiscountController : BaseAdminController
         //try to get a discount with the specified id
         var discount = await _discountService.GetDiscountByIdAsync(model.DiscountId)
             ?? throw new ArgumentException("No discount found with the specified id");
+
+        //category discounts apply to every product in the category, including other vendors' products
+        if (await _workContext.GetCurrentVendorAsync() != null)
+            return AccessDeniedView();
 
         foreach (var id in model.SelectedCategoryIds)
         {
@@ -602,6 +661,10 @@ public partial class DiscountController : BaseAdminController
         var discount = await _discountService.GetDiscountByIdAsync(discountId)
             ?? throw new ArgumentException("No discount found with the specified id", nameof(discountId));
 
+        //manufacturer discounts apply to every product of that manufacturer
+        if (await _workContext.GetCurrentVendorAsync() != null)
+            return new NullJsonResult();
+
         //try to get a manufacturer with the specified id
         var manufacturer = await _manufacturerService.GetManufacturerByIdAsync(manufacturerId)
             ?? throw new ArgumentException("No manufacturer found with the specified id", nameof(manufacturerId));
@@ -643,6 +706,10 @@ public partial class DiscountController : BaseAdminController
         var discount = await _discountService.GetDiscountByIdAsync(model.DiscountId)
             ?? throw new ArgumentException("No discount found with the specified id");
 
+        //manufacturer discounts apply to every product of that manufacturer
+        if (await _workContext.GetCurrentVendorAsync() != null)
+            return AccessDeniedView();
+
         foreach (var id in model.SelectedManufacturerIds)
         {
             var manufacturer = await _manufacturerService.GetManufacturerByIdAsync(id);
@@ -683,12 +750,19 @@ public partial class DiscountController : BaseAdminController
     public virtual async Task<IActionResult> UsageHistoryDelete(int discountId, int id)
     {
         //try to get a discount with the specified id
-        _ = await _discountService.GetDiscountByIdAsync(discountId)
+        var discount = await _discountService.GetDiscountByIdAsync(discountId)
             ?? throw new ArgumentException("No discount found with the specified id", nameof(discountId));
+
+        if (await VendorCannotManageDiscountAsync(discount))
+            return new NullJsonResult();
 
         //try to get a discount usage history entry with the specified id
         var discountUsageHistoryEntry = await _discountService.GetDiscountUsageHistoryByIdAsync(id)
             ?? throw new ArgumentException("No discount usage history entry found with the specified id", nameof(id));
+
+        //the history row must belong to this discount; deleting another row resets that discount's use limit
+        if (discountUsageHistoryEntry.DiscountId != discount.Id)
+            return new NullJsonResult();
 
         await _discountService.DeleteDiscountUsageHistoryAsync(discountUsageHistoryEntry);
 
