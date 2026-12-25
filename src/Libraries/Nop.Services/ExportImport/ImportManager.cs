@@ -33,6 +33,7 @@ using Nop.Services.Media;
 using Nop.Services.Messages;
 using Nop.Services.Orders;
 using Nop.Services.PriceLists;
+using Nop.Services.Security;
 using Nop.Services.Seo;
 using Nop.Services.Shipping;
 using Nop.Services.Shipping.Date;
@@ -72,6 +73,7 @@ public partial class ImportManager : IImportManager
     protected readonly INewsLetterSubscriptionTypeService _newsLetterSubscriptionTypeService;
     protected readonly INopFileProvider _fileProvider;
     protected readonly IOrderService _orderService;
+    protected readonly IPermissionService _permissionService;
     protected readonly IPictureService _pictureService;
     protected readonly IPriceListService _priceListService;
     protected readonly IProductAttributeService _productAttributeService;
@@ -122,6 +124,7 @@ public partial class ImportManager : IImportManager
         INewsLetterSubscriptionTypeService newsLetterSubscriptionTypeService,
         INopFileProvider fileProvider,
         IOrderService orderService,
+        IPermissionService permissionService,
         IPictureService pictureService,
         IPriceListService priceListService,
         IProductAttributeService productAttributeService,
@@ -167,6 +170,7 @@ public partial class ImportManager : IImportManager
         _newsLetterSubscriptionService = newsLetterSubscriptionService;
         _newsLetterSubscriptionTypeService = newsLetterSubscriptionTypeService;
         _orderService = orderService;
+        _permissionService = permissionService;
         _pictureService = pictureService;
         _priceListService = priceListService;
         _productAttributeService = productAttributeService;
@@ -1941,6 +1945,9 @@ public partial class ImportManager : IImportManager
         var countries = await _countryService.GetAllCountriesAsync();
         var states = await _stateProvinceService.GetStateProvincesAsync();
 
+        var isCurrentCustomerAdmin = await _customerService.IsAdminAsync(await _workContext.GetCurrentCustomerAsync());
+        var isManageAclGranted = await _permissionService.AuthorizeAsync(StandardPermission.Configuration.MANAGE_ACL);
+
         while (true)
         {
             var allColumnsAreEmpty = manager.GetDefaultProperties
@@ -1955,6 +1962,13 @@ public partial class ImportManager : IImportManager
             var customerGuid = manager.GetDefaultProperty("CustomerGuid").GuidValue;
             var customer = await _customerService.GetCustomerByGuidAsync(customerGuid) ??
                            await _customerService.GetCustomerByEmailAsync(manager.GetDefaultProperty("Email").StringValue);
+
+            //ensure that the current customer cannot change data of "Administrators" if he's not an admin himself
+            if (customer != null && await _customerService.IsAdminAsync(customer) && !isCurrentCustomerAdmin)
+            {
+                iRow++;
+                continue;
+            }
 
             int? avatarPictureId = null;
             string password = null;
@@ -2114,23 +2128,35 @@ public partial class ImportManager : IImportManager
             else
                 await _customerService.UpdateCustomerAsync(customer);
 
-            var customerRoles = await _customerService.GetCustomerRolesAsync(customer);
-
-            foreach (var roleId in rolesToSave)
+            if (isManageAclGranted)
             {
-                var role = allRoles.FirstOrDefault(r => r.Id == roleId);
+                var customerRoles = await _customerService.GetCustomerRolesAsync(customer);
 
-                if (role == null || customerRoles.Any(cr => cr.Id == roleId))
-                    continue;
+                foreach (var roleId in rolesToSave)
+                {
+                    var role = allRoles.FirstOrDefault(r => r.Id == roleId);
 
-                await _customerService.AddCustomerRoleMappingAsync(
-                    new CustomerCustomerRoleMapping { CustomerId = customer.Id, CustomerRoleId = roleId });
-            }
+                    if (role == null || customerRoles.Any(cr => cr.Id == roleId))
+                        continue;
 
-            if (!isNew && rolesToSave.Any())
-            {
-                foreach (var customerRole in customerRoles.Where(cr => !rolesToSave.Contains(cr.Id)).ToList())
-                    await _customerService.RemoveCustomerRoleMappingAsync(customer, customerRole);
+                    //same rule as the customer editor: only an administrator can grant the Administrators role
+                    if (role.SystemName == NopCustomerDefaults.AdministratorsRoleName && !isCurrentCustomerAdmin)
+                        continue;
+
+                    await _customerService.AddCustomerRoleMappingAsync(
+                        new CustomerCustomerRoleMapping { CustomerId = customer.Id, CustomerRoleId = roleId });
+                }
+
+                if (!isNew && rolesToSave.Any())
+                {
+                    foreach (var customerRole in customerRoles.Where(cr => !rolesToSave.Contains(cr.Id)).ToList())
+                    {
+                        if (customerRole.SystemName == NopCustomerDefaults.AdministratorsRoleName && !isCurrentCustomerAdmin)
+                            continue;
+
+                        await _customerService.RemoveCustomerRoleMappingAsync(customer, customerRole);
+                    }
+                }
             }
 
             if (avatarPictureId.HasValue)

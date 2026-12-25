@@ -890,6 +890,8 @@ public class LocalizationMigration : MigrationBase
 
             //#8372
             ["Admin.Configuration.Settings.Catalog.CacheProductPrices.Hint"] = "Check to cache product prices. It can significantly improve performance. But you should not enable it if you use price lists, complex discounts, discount requirement rules, or coupon codes.",
+
+            ["Admin.Customers.Customers.OnlyAdminCanEditAdmin"] = "You're not allowed to edit administrators. Only administrators can do it.",
         });
 
         #endregion
