@@ -285,6 +285,16 @@ public partial class CustomerController : BaseAdminController
         }
     }
 
+    protected virtual async Task<string> GetOnlyAdminCanEditAdminMessageAsync()
+    {
+        var message = await _localizationService.GetResourceAsync("Admin.Customers.Customers.OnlyAdminCanEditAdmin");
+
+        //resource is added with this change; databases that already applied the 5.00 localization migration will not have it yet
+        return string.IsNullOrEmpty(message)
+            ? "You're not allowed to edit administrators. Only administrators can do it."
+            : message;
+    }
+
     #endregion
 
     #region Customers
@@ -547,6 +557,13 @@ public partial class CustomerController : BaseAdminController
         var customer = await _customerService.GetCustomerByIdAsync(model.Id);
         if (customer == null || customer.Deleted)
             return RedirectToAction("List");
+
+        //ensure that the current customer cannot change data of "Administrators" if he's not an admin himself
+        if (await _customerService.IsAdminAsync(customer) && !await _customerService.IsAdminAsync(await _workContext.GetCurrentCustomerAsync()))
+        {
+            _notificationService.ErrorNotification(await GetOnlyAdminCanEditAdminMessageAsync());
+            return RedirectToAction("Edit", new { id = customer.Id });
+        }
 
         //validate customer roles
         var allCustomerRoles = await _customerService.GetAllCustomerRolesAsync(true);
@@ -876,6 +893,13 @@ public partial class CustomerController : BaseAdminController
         var customer = await _customerService.GetCustomerByIdAsync(id);
         if (customer == null)
             return RedirectToAction("List");
+
+        //ensure that the current customer cannot change data of "Administrators" if he's not an admin himself
+        if (await _customerService.IsAdminAsync(customer) && !await _customerService.IsAdminAsync(await _workContext.GetCurrentCustomerAsync()))
+        {
+            _notificationService.ErrorNotification(await GetOnlyAdminCanEditAdminMessageAsync());
+            return RedirectToAction("Edit", new { id = customer.Id });
+        }
 
         await _genericAttributeService.SaveAttributeAsync(customer, NopCustomerDefaults.SelectedMultiFactorAuthenticationProviderAttribute, string.Empty);
 
