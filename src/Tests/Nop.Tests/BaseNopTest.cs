@@ -27,6 +27,7 @@ using Nop.Core.Caching;
 using Nop.Core.ComponentModel;
 using Nop.Core.Configuration;
 using Nop.Core.Domain.Catalog;
+using Nop.Core.Domain.Vendors;
 using Nop.Core.Domain.Customers;
 using Nop.Core.Domain.Media;
 using Nop.Core.Events;
@@ -676,11 +677,19 @@ public partial class BaseNopTest
         public TestPictureService(IDownloadService downloadService,
             IHttpContextAccessor httpContextAccessor, ILogger logger, INopFileProvider fileProvider,
             IProductAttributeParser productAttributeParser, IProductAttributeService productAttributeService,
+            IRepository<Category> categoryRepository, IRepository<Manufacturer> manufacturerRepository,
             IRepository<Picture> pictureRepository, IRepository<PictureBinary> pictureBinaryRepository,
-            IRepository<ProductPicture> productPictureRepository, ISettingService settingService, IThumbService thumbService,
+            IRepository<Product3dObject> product3dObjectRepository,
+            IRepository<ProductAttributeCombinationPicture> productAttributeCombinationPictureRepository,
+            IRepository<ProductAttributeValue> productAttributeValueRepository,
+            IRepository<ProductAttributeValuePicture> productAttributeValuePictureRepository,
+            IRepository<ProductPicture> productPictureRepository, IRepository<Vendor> vendorRepository,
+            ISettingService settingService, IThumbService thumbService,
             IUrlRecordService urlRecordService, IWebHelper webHelper, MediaSettings mediaSettings) : base(
             downloadService, httpContextAccessor, logger, fileProvider, productAttributeParser, productAttributeService,
-            pictureRepository, pictureBinaryRepository, productPictureRepository, settingService, thumbService, urlRecordService,
+            categoryRepository, manufacturerRepository, pictureRepository, pictureBinaryRepository, product3dObjectRepository,
+            productAttributeCombinationPictureRepository, productAttributeValueRepository, productAttributeValuePictureRepository,
+            productPictureRepository, vendorRepository, settingService, thumbService, urlRecordService,
             webHelper, mediaSettings)
         {
         }
