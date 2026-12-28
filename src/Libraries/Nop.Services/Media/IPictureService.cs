@@ -267,4 +267,15 @@ public partial interface IPictureService
     /// <param name="fileExtension">The file extension</param>
     /// <returns>Picture's content type</returns>
     string GetPictureContentTypeByFileExtension(string fileExtension);
+
+    /// <summary>
+    /// Gets a value indicating whether the picture is still used by a catalog record, a vendor, another 3D preview, or a logo setting.
+    /// </summary>
+    /// <param name="pictureId">Picture identifier</param>
+    /// <param name="exceptProduct3dObjectId">3D object whose own preview should not count as a reference</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains true when something other than that 3D preview still uses the picture
+    /// </returns>
+    Task<bool> IsPictureReferencedAsync(int pictureId, int exceptProduct3dObjectId = 0);
 }

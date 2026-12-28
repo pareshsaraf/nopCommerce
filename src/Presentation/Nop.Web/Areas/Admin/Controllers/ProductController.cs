@@ -4122,6 +4122,19 @@ public partial class ProductController : BaseAdminController
 
     #region Product 3D object
 
+    /// <summary>
+    /// Deletes a 3D preview picture only when this object is its last reference.
+    /// </summary>
+    protected virtual async Task DeleteUnreferencedPreviewAsync(int pictureId, int product3dObjectId)
+    {
+        if (pictureId <= 0 || await _pictureService.IsPictureReferencedAsync(pictureId, product3dObjectId))
+            return;
+
+        var picture = await _pictureService.GetPictureByIdAsync(pictureId);
+        if (picture != null)
+            await _pictureService.DeletePictureAsync(picture);
+    }
+
     [HttpPost]
     [CheckPermission(StandardPermission.Catalog.PRODUCTS_CREATE_EDIT_DELETE)]
     public virtual async Task<IActionResult> Product3dObjectSave(int productId, [Validate] Product3dObjectModel model)
@@ -4149,36 +4162,42 @@ public partial class ProductController : BaseAdminController
         {
             if (model.Id == 0)
             {
-                var picture = await _pictureService.GetPictureByIdAsync(existed3dObject.PreviewPictureId ?? 0);
-                if (picture != null)
-                    await _pictureService.DeletePictureAsync(picture);
+                await DeleteUnreferencedPreviewAsync(existed3dObject.PreviewPictureId ?? 0, existed3dObject.Id);
 
                 await _productService.DeleteProduct3dObjectAsync(existed3dObject);
 
-                var pathTo3dObjects = _fileProvider.Combine(_fileProvider.GetLocalImagesPath(_mediaSettings), NopMediaDefaults.Default3dObjectsDirectoryName);
-
                 if (!string.IsNullOrEmpty(existed3dObject.FileName))
+                {
+                    var pathTo3dObjects = _fileProvider.Combine(_fileProvider.GetLocalImagesPath(_mediaSettings), NopMediaDefaults.Default3dObjectsDirectoryName);
                     _fileProvider.DeleteFile(_fileProvider.Combine(pathTo3dObjects, existed3dObject.FileName));
+                }
 
                 return Json(new { success = true, deleted = true });
             }
 
-            var objectToUpdate = model.ToEntity<Product3dObject>();
-            objectToUpdate.FileName = existed3dObject.FileName;
-            objectToUpdate.ProductId = productId;
+            //the posted id selects the row. Keep the object loaded for this product.
+            if (model.Id != existed3dObject.Id)
+                return ErrorJson("No associated 3D objects found with the specified id");
 
-            //delete an old picture (if deleted or updated)
-            if (model.PreviewPictureId != existed3dObject.PreviewPictureId)
+            var currentPreviewId = existed3dObject.PreviewPictureId ?? 0;
+            if (model.PreviewPictureId != currentPreviewId)
             {
-                if (model.PreviewPictureId == 0)
-                    objectToUpdate.PreviewPictureId = null;
+                if (model.PreviewPictureId > 0)
+                {
+                    var picture = await _pictureService.GetPictureByIdAsync(model.PreviewPictureId);
+                    if (picture == null || await _pictureService.IsPictureReferencedAsync(picture.Id, existed3dObject.Id))
+                        return ErrorJson("Wrong picture");
 
-                var prevPicture = await _pictureService.GetPictureByIdAsync(existed3dObject.PreviewPictureId ?? 0);
-                if (prevPicture != null)
-                    await _pictureService.DeletePictureAsync(prevPicture);
+                    existed3dObject.PreviewPictureId = picture.Id;
+                }
+                else
+                    existed3dObject.PreviewPictureId = null;
+
+                await DeleteUnreferencedPreviewAsync(currentPreviewId, existed3dObject.Id);
             }
 
-            await _productService.UpdateProduct3dObjectAsync(objectToUpdate);
+            existed3dObject.AltAttribute = model.AltAttribute;
+            await _productService.UpdateProduct3dObjectAsync(existed3dObject);
         }
         catch (Exception ex)
         {

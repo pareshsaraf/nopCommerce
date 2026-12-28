@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.StaticFiles;
 using Nop.Core;
 using Nop.Core.Domain.Catalog;
 using Nop.Core.Domain.Media;
+using Nop.Core.Domain.Vendors;
 using Nop.Core.Infrastructure;
 using Nop.Data;
 using Nop.Services.Catalog;
@@ -29,9 +30,16 @@ public partial class PictureService : IPictureService
     protected readonly INopFileProvider _fileProvider;
     protected readonly IProductAttributeParser _productAttributeParser;
     protected readonly IProductAttributeService _productAttributeService;
+    protected readonly IRepository<Category> _categoryRepository;
+    protected readonly IRepository<Manufacturer> _manufacturerRepository;
     protected readonly IRepository<Picture> _pictureRepository;
     protected readonly IRepository<PictureBinary> _pictureBinaryRepository;
+    protected readonly IRepository<Product3dObject> _product3dObjectRepository;
+    protected readonly IRepository<ProductAttributeCombinationPicture> _productAttributeCombinationPictureRepository;
+    protected readonly IRepository<ProductAttributeValue> _productAttributeValueRepository;
+    protected readonly IRepository<ProductAttributeValuePicture> _productAttributeValuePictureRepository;
     protected readonly IRepository<ProductPicture> _productPictureRepository;
+    protected readonly IRepository<Vendor> _vendorRepository;
     protected readonly ISettingService _settingService;
     protected readonly IThumbService _thumbService;
     protected readonly IUrlRecordService _urlRecordService;
@@ -48,9 +56,16 @@ public partial class PictureService : IPictureService
         INopFileProvider fileProvider,
         IProductAttributeParser productAttributeParser,
         IProductAttributeService productAttributeService,
+        IRepository<Category> categoryRepository,
+        IRepository<Manufacturer> manufacturerRepository,
         IRepository<Picture> pictureRepository,
         IRepository<PictureBinary> pictureBinaryRepository,
+        IRepository<Product3dObject> product3dObjectRepository,
+        IRepository<ProductAttributeCombinationPicture> productAttributeCombinationPictureRepository,
+        IRepository<ProductAttributeValue> productAttributeValueRepository,
+        IRepository<ProductAttributeValuePicture> productAttributeValuePictureRepository,
         IRepository<ProductPicture> productPictureRepository,
+        IRepository<Vendor> vendorRepository,
         ISettingService settingService,
         IThumbService thumbService,
         IUrlRecordService urlRecordService,
@@ -63,9 +78,16 @@ public partial class PictureService : IPictureService
         _fileProvider = fileProvider;
         _productAttributeParser = productAttributeParser;
         _productAttributeService = productAttributeService;
+        _categoryRepository = categoryRepository;
+        _manufacturerRepository = manufacturerRepository;
         _pictureRepository = pictureRepository;
         _pictureBinaryRepository = pictureBinaryRepository;
+        _product3dObjectRepository = product3dObjectRepository;
+        _productAttributeCombinationPictureRepository = productAttributeCombinationPictureRepository;
+        _productAttributeValueRepository = productAttributeValueRepository;
+        _productAttributeValuePictureRepository = productAttributeValuePictureRepository;
         _productPictureRepository = productPictureRepository;
+        _vendorRepository = vendorRepository;
         _settingService = settingService;
         _thumbService = thumbService;
         _urlRecordService = urlRecordService;
@@ -705,6 +727,52 @@ public partial class PictureService : IPictureService
 
         //delete from database
         await _pictureRepository.DeleteAsync(picture);
+    }
+
+    /// <summary>
+    /// Gets a value indicating whether the picture is still used by a catalog record, a vendor, another 3D preview, or a logo setting.
+    /// </summary>
+    /// <param name="pictureId">Picture identifier</param>
+    /// <param name="exceptProduct3dObjectId">3D object whose own preview should not count as a reference</param>
+    /// <returns>
+    /// A task that represents the asynchronous operation
+    /// The task result contains true when something other than that 3D preview still uses the picture
+    /// </returns>
+    public virtual async Task<bool> IsPictureReferencedAsync(int pictureId, int exceptProduct3dObjectId = 0)
+    {
+        if (pictureId == 0)
+            return false;
+
+        if (await _productPictureRepository.Table.AnyAsync(picture => picture.PictureId == pictureId))
+            return true;
+
+        if (await _productAttributeValuePictureRepository.Table.AnyAsync(picture => picture.PictureId == pictureId))
+            return true;
+
+        if (await _productAttributeCombinationPictureRepository.Table.AnyAsync(picture => picture.PictureId == pictureId))
+            return true;
+
+        if (await _productAttributeValueRepository.Table.AnyAsync(value => value.ImageSquaresPictureId == pictureId))
+            return true;
+
+        if (await _product3dObjectRepository.Table.AnyAsync(item => item.PreviewPictureId == pictureId && item.Id != exceptProduct3dObjectId))
+            return true;
+
+        if (await _categoryRepository.Table.AnyAsync(category => category.PictureId == pictureId))
+            return true;
+
+        if (await _manufacturerRepository.Table.AnyAsync(manufacturer => manufacturer.PictureId == pictureId))
+            return true;
+
+        if (await _vendorRepository.Table.AnyAsync(vendor => vendor.PictureId == pictureId))
+            return true;
+
+        var pictureIdText = pictureId.ToString();
+        var settings = await _settingService.GetAllSettingsAsync();
+
+        return settings.Any(setting =>
+            setting.Value == pictureIdText &&
+            setting.Name?.EndsWith("PictureId", StringComparison.OrdinalIgnoreCase) == true);
     }
 
     /// <summary>
