@@ -378,6 +378,12 @@ public partial class ProductController : BaseAdminController
     {
         var allDiscounts = await _discountService.GetAllDiscountsAsync(DiscountType.AssignedToSkus, showHidden: true, isActive: null);
 
+        // The product form only lists the current vendor's discounts. A vendor save must not
+        // attach or remove Assigned-to-SKUs discounts owned by an admin or another vendor.
+        var currentVendor = await _workContext.GetCurrentVendorAsync();
+        if (currentVendor != null)
+            allDiscounts = allDiscounts.Where(discount => discount.VendorId == currentVendor.Id).ToList();
+
         foreach (var discount in allDiscounts)
         {
             if (model.SelectedDiscountIds != null && model.SelectedDiscountIds.Contains(discount.Id))
