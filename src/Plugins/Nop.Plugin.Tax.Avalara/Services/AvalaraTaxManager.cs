@@ -1691,25 +1691,37 @@ public class AvalaraTaxManager : IDisposable
     }
 
     /// <summary>
-    /// Download a PDF file for the certificate
+    /// Download a PDF file for a certificate linked to the customer
     /// </summary>
+    /// <param name="customer">Customer who must own the certificate</param>
     /// <param name="certificateId">The unique ID number of the certificate</param>
     /// <returns>
     /// A task that represents the asynchronous operation
     /// The task result contains the file details
     /// </returns>
-    public async Task<FileResult> DownloadCertificateAsync(int certificateId)
+    public async Task<FileResult> DownloadCertificateAsync(Customer customer, int certificateId)
     {
-        return (await HandleFunctionAsync(() =>
+        return (await HandleFunctionAsync(async () =>
         {
             if (_avalaraTaxSettings.CompanyId is null)
                 throw new NopException("Company not selected");
+
+            ArgumentNullException.ThrowIfNull(customer);
+
+            // DownloadCertificateImage is scoped to the company, not the customer.
+            // Confirm the id is linked to this customer before fetching the PDF.
+            var certificates = await ServiceClient
+                .ListCertificatesForCustomerAsync(_avalaraTaxSettings.CompanyId.Value, customer.Id.ToString(), null, null, null, null, null)
+                ?? throw new NopException("Failed to get customer's certificates");
+
+            if (certificates.value?.Any(certificate => certificate.id == certificateId) != true)
+                return null;
 
             var file = ServiceClient
                 .DownloadCertificateImage(_avalaraTaxSettings.CompanyId.Value, certificateId, null, CertificatePreviewType.Pdf)
                 ?? throw new NopException("Failed to download certificate");
 
-            return Task.FromResult(file);
+            return file;
         })).Result;
     }
 
