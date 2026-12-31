@@ -110,7 +110,7 @@ public class AvalaraPublicController : BasePublicController
         }
 
         //try to get a file by the identifier
-        var file = await _avalaraTaxManager.DownloadCertificateAsync(id);
+        var file = await _avalaraTaxManager.DownloadCertificateAsync(customer, id);
         if (file is null)
             return InvokeHttp404();
 
