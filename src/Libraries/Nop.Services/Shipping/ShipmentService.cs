@@ -184,12 +184,10 @@ public partial class ShipmentService : IShipmentService
                     where p.VendorId == vendorId
                     select orderItem.Id;
 
-                query = from s in query
-                    join si in _siRepository.Table on s.Id equals si.ShipmentId
-                    where queryVendorOrderItems.Contains(si.OrderItemId)
-                    select s;
-
-                query = query.Distinct();
+                //every line must belong to this vendor; a shipment that also contains another vendor's items is not theirs to ship or delete
+                query = query.Where(s =>
+                    _siRepository.Table.Any(si => si.ShipmentId == s.Id && queryVendorOrderItems.Contains(si.OrderItemId)) &&
+                    !_siRepository.Table.Any(si => si.ShipmentId == s.Id && !queryVendorOrderItems.Contains(si.OrderItemId)));
             }
 
             if (warehouseId > 0)

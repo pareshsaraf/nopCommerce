@@ -181,7 +181,19 @@ public partial class OrderController : BaseAdminController
             //not a vendor; has access
             return true;
 
-        return await HasAccessToOrderAsync(shipment.OrderId);
+        //order membership is not enough: another vendor on the same order has their own shipments
+        var shipmentItems = await _shipmentService.GetShipmentItemsByShipmentIdAsync(shipment.Id);
+        if (!shipmentItems.Any())
+            return false;
+
+        foreach (var shipmentItem in shipmentItems)
+        {
+            var orderItem = await _orderService.GetOrderItemByIdAsync(shipmentItem.OrderItemId);
+            if (!await HasAccessToProductAsync(orderItem))
+                return false;
+        }
+
+        return true;
     }
 
     protected virtual async Task LogEditOrderAsync(int orderId)
